@@ -5,12 +5,12 @@ description: Integrate with the HGT platform to manage distributed energy resour
 
 ## Overview
 
-A delegated operator is a third party that controls grid-connected assets — batteries, solar installations, and other distributed energy resources (DERs) — on behalf of the HGT platform. The integration surface has two layers:
+A delegated operator is a third party that controls grid-connected assets — batteries, PV plants, wind parks, and other distributed energy resources (DERs) — on behalf of the HGT platform. The integration surface has two layers:
 
 | Layer | Protocol | Purpose |
 |-------|----------|---------|
 | **REST API** | HTTPS (JSON) | Authentication, asset/site discovery, availability schedules, dispatch task queries |
-| **Real-time API** | MQTT 3.1.1 | Task dispatch, market activations, telemetry streaming, status reporting |
+| **Real-time API** | MQTT 3.1.1 | Market activations, telemetry streaming, status reporting |
 
 The REST API is for setup and monitoring. The MQTT layer is for time-critical, bidirectional communication between the platform and operator edge devices.
 
@@ -162,7 +162,7 @@ Every MQTT topic follows this structure:
 |---------|---------|---------|
 | `priceZone` | Geographic market area | `DK1`, `SE3`, `NO2` |
 | `customerName` | Tenant namespace | `customer-abc-123` |
-| `channel` | Message type | `tasks`, `activation`, `heartbeat`, `measurements`, `events`, `tasks/events` |
+| `channel` | Message type | `activation`, `heartbeat`, `measurements`, `events`, `tasks/events`, `tasks` (planned) |
 | `assetId` | Individual asset (UUID) | `f47ac10b-58cc-...` |
 
 This hierarchy enables geographic grouping, multi-tenant isolation, and individual asset targeting in a single addressing scheme.
@@ -181,34 +181,13 @@ Sandbox accepts TCP only. Secure WebSockets are available in production only —
 
 These channels carry commands from the platform to the operator's edge devices.
 
-#### Tasks
+#### Tasks (planned)
 
 **Topic:** `{priceZone}/{customerName}/tasks/{assetId}`
 
-Task messages assign work to an asset: which market service to deliver, in which direction, at what magnitude, and for how long.
-
-```json title="Task message"
-{
-  "sessionId": "uuid",
-  "taskId": "uuid",
-  "startTime": 1698422400000,
-  "endTime": 1698426000000,
-  "service": {
-    "priceZone": "DK1",
-    "serviceType": "afrr",
-    "serviceEnvironment": "production"
-  },
-  "quantity": {
-    "chargePower": 2000,
-    "dischargePower": 2000,
-    "unit": "kW"
-  }
-}
-```
-
-<Warning>
-  Your implementation **must** validate task parameters, check asset availability, respect asset constraints, and acknowledge receipt within **30 seconds**.
-</Warning>
+<Note>
+  This channel is planned. The platform does not publish on it today, and no message schema is specified. Read tasks from [`GET /v2/dispatch/tasks`](#dispatch-tasks).
+</Note>
 
 #### Activations
 
@@ -221,7 +200,7 @@ Activation messages carry a real-time power setpoint tied to a specific market a
   "messageId": "01M1GST35A5N67FK9NNRF1JRJZ",
   "status": "ACTIVE",
   "timestamp": "2026-09-02T10:14:37.482913551Z",
-  "task": "a0766747-39b5-4258-9408-fcaef40690a1",
+  "task": "341",
   "setpoint": {
     "value": 184.26373,
     "unit": "kW"
@@ -229,7 +208,16 @@ Activation messages carry a real-time power setpoint tied to a specific market a
 }
 ```
 
-`setpoint.value` is signed and follows the generator convention: export is positive, import is negative. A setpoint of `0` deactivates the asset — the platform sends no separate stop message, and `status` is always `ACTIVE`, so don't branch on it.
+The `task` field is the integer task ID, sent as a string. It matches the `taskId` that `GET /v2/dispatch/tasks` returns for the same task.
+
+`setpoint.value` is signed and follows the generator convention: export is positive, import is negative. The asset holds each setpoint until the next activation, and the platform sends no separate stop message. What `0` means depends on the device type:
+
+| Device type | A setpoint of `0` |
+|-------------|-------------------|
+| Battery | Leaves the battery idle at 0 kW. It does not return to its own control logic. |
+| PV, wind | Curtails production to zero. A higher setpoint is an upward activation. |
+
+`status` is always `ACTIVE`, so don't branch on it.
 
 #### Heartbeat
 
@@ -240,11 +228,11 @@ The platform publishes a heartbeat for every asset once per second. Use it to co
 ```json title="Heartbeat message"
 {
   "eventId": "01M1GST35ATGXHDA0GTTASWP5B",
-  "value": 0
+  "value": 0.0
 }
 ```
 
-`value` alternates between `0` and `1` on consecutive heartbeats and carries no other meaning.
+`value` alternates between `0.0` and `1.0` on consecutive heartbeats and carries no other meaning.
 
 ### Channels — operator to platform
 
@@ -270,27 +258,9 @@ Stream real-time telemetry from on-site measurement devices.
 }
 ```
 
-**Supported measurement types:**
+Every message carries one `measurementType` and one numeric `value`, in the single unit that type fixes. `assetTimestamp` is mandatory and never `null`.
 
-| Type | Description |
-|------|-------------|
-| `frequency` | Grid frequency (Hz) |
-| `powerAc` | AC power (kW) |
-| `availablePowerUp` | Power still available for upward regulation (kW) |
-| `availablePowerDown` | Power still available for downward regulation (kW) |
-| `availableEnergyUp` | Energy still available for upward regulation (kWh) |
-| `availableEnergyDown` | Energy still available for downward regulation (kWh) |
-| `stateOfCharge` | Battery SoC (%) |
-| `afrrBaseline` | Sum of all setpoints except aFRR — used to compute delivered aFRR energy |
-| `mfrrBaseline` | Sum of all setpoints except mFRR — used to compute delivered mFRR energy |
-| `powerDc` | Deprecated. Diagnostic only and no longer part of the data requirements. |
-| `powerSocManagement` | Deprecated. The platform ignores the value. The enum value remains so that existing publishers do not fail validation. |
-
-<Note>
-  A baseline is the sum of everything the asset is doing **except** the market being settled. The platform uses it to calculate how much energy that market actually delivered, by subtraction.
-</Note>
-
-Required data frequencies, delivery lag, and response bounds depend on the market the asset is prequalified for. See [Data Standards](/data-standards/overview) for the requirements and the clock rules.
+Which types an asset publishes depends on its device type: every asset publishes active power and available power up and down, a battery adds state of charge and available energy, and PV and wind add possible power. Required data frequencies, delivery lag, and response bounds depend on the market the asset is prequalified for. See [Metrics](/data-standards/metrics) for the full set per device type, and [Data Standards](/data-standards/overview) for the bounds and the clock rules.
 
 #### Task events
 
@@ -305,7 +275,7 @@ Report the lifecycle status of dispatched tasks.
   "payload": {
     "assetTimestamp": 1698422400000,
     "serverTimestamp": 1698422400100,
-    "taskId": "uuid",
+    "taskId": "341",
     "taskStatus": "STARTED"
   }
 }
@@ -351,6 +321,7 @@ Task lifecycle does not belong here — publish it as a task event, above.
 | MQTT timestamps (`startTime`, `serverTimestamp`, etc.) | Unix milliseconds since epoch | Synchronise to NTP or better, within 50 ms of UTC, correcting by slew. See [Compliance](/data-standards/compliance#clocks) |
 | REST timestamps (`startTime`, `fromTime`, etc.) | ISO 8601 / RFC 3339 (UTC) | Used in query parameters and response bodies |
 | Asset IDs | UUID v4 | Must be registered on the platform before use |
+| Task IDs | Integer, sent as a string on MQTT | `taskId` on REST, `task` on activations, `taskId` on task events |
 | Event IDs | ULID | Time-ordered, used for deduplication |
 | Price zones | String code | `DK1`, `DK2`, `SE3`, `NO2`, etc. |
 
@@ -395,7 +366,7 @@ sequenceDiagram
 
 **Task polling** runs on a slow cycle (typically hourly). The operator calls `GET /v2/dispatch/tasks` to retrieve the platform's planned schedule — which market product each asset is delivering, in which direction, at what magnitude, and for how long. Use the `commitmentId` field to detect whether a task has changed since the last poll.
 
-**Measurement streaming** runs continuously over MQTT. The operator publishes telemetry for each online asset: active power, available power and energy, state of charge, market baselines, and grid frequency where the market requires it. The required data frequency depends on the market the asset is prequalified for. See [Data Standards](/data-standards/overview).
+**Measurement streaming** runs continuously over MQTT. The operator publishes telemetry for each online asset: active power, available power and energy, state of charge, possible power, market baselines, and grid frequency when the site measures it. The required data frequency depends on the market the asset is prequalified for. See [Data Standards](/data-standards/overview).
 
 **Real-time activations** are event-driven. During an active task window, the platform pushes power setpoints over MQTT. When one arrives, ramp the asset toward the specified power level immediately. The platform must receive a measurement showing the response within the roundtrip bound for the asset's market. Discard an activation that is older on receipt than that bound, or that a newer activation for the same task has superseded.
 

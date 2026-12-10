@@ -5,7 +5,7 @@ The language used to describe how third parties integrate assets with the Hybrid
 ## Language
 
 **Device type**:
-The class of equipment being dispatched, which determines the set of metrics it must publish. Scoped to assets; the resource-side equivalent is **resource type**.
+The class of equipment being dispatched, which determines the set of metrics it must publish. Currently battery, PV, and wind, with hydro planned. Scoped to assets; the resource-side equivalent is **resource type**.
 _Avoid_: asset class, equipment type
 
 **Market**:
@@ -56,6 +56,10 @@ _Avoid_: discharge, negative, decrease
 The additional power a resource can still deliver in each direction, measured from its current operating point rather than from zero. Headroom, not a rating. It falls to zero when a constraint outside the platform's control has already claimed the capability, it is already net of any cap the site's metered connection point imposes, and it never exceeds what the equipment can physically reach.
 _Avoid_: capacity, availability, flexibility, rated power, nameplate
 
+**Possible power**:
+The power a generating asset could produce under present conditions if nothing limited it. A calculated value, not a measurement, and the reference a generator's upward headroom is read against.
+_Avoid_: available power, available active power, potential power, uncurtailed power
+
 **Data frequency**:
 The periodic bound on a metric, expressed as a maximum gap between consecutive published samples. It coexists with the change threshold; neither replaces the other.
 _Avoid_: publish rate, sample rate, reporting interval
@@ -89,15 +93,15 @@ The signed power value an activation commands, in the generator convention where
 _Avoid_: power value, target, output
 
 **Deactivation**:
-The end of an activation on the asset surface, expressed as a setpoint of zero rather than as a separate message or a change of state.
-_Avoid_: stop, cancellation, inactive
+The end of an activation on a storage asset, expressed as a setpoint of zero rather than as a separate message or a change of state. The asset holds zero until the next activation; it does not return to its own control logic. On a generating asset the same setpoint is a **curtailment** to zero, not a deactivation.
+_Avoid_: stop, cancellation, inactive, release
 
 **Release**:
 The end of an activation on the resource surface, expressed as its own command that returns the resource to its own control logic. Deliberately not a setpoint of zero, because zero power is itself a valid instruction to a resource that can only consume.
 _Avoid_: deactivation, clear, stop, idle
 
 **Curtailment**:
-A downward activation on a generating resource: a setpoint below the power it could produce under present conditions. Its magnitude is bounded by the resource's available power down. Raising the setpoint again is an upward activation, and a **release** is the separate command that ends platform control altogether.
+A downward activation on a generating resource or asset: a setpoint below the power it could produce under present conditions. Its magnitude is bounded by available power down, and a setpoint of zero curtails production entirely. Raising the setpoint again is an upward activation. On the resource surface a **release** is the separate command that ends platform control altogether; the asset surface has none.
 _Avoid_: clipping, derating, limiting, throttling
 
 **Control granularity**:

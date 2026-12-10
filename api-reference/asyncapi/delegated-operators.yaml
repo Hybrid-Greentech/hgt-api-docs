@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: Delegated Operator - Management and Monitoring API
-  version: v3.2.0
+  version: v3.3.0
   description: >
     Real-time API for managing and monitoring distributed energy resources
     (DERs) including batteries, solar installations, and other grid-connected
@@ -75,11 +75,9 @@ channels:
       onDispatch.message:
         $ref: '#/components/messages/taskMessage'
     description: |
-      Channel for dispatching control signals and tasks to assets.
-      The hierarchical structure allows for:
-      - Geographic grouping via priceZone
-      - Multi-tenancy via customerName
-      - Individual asset targeting via assetId
+      Planned. The platform does not publish on this channel today, and no message
+      schema is specified for it. Tasks are available from `GET /v2/dispatch/tasks`
+      on the REST API.
     parameters:
       priceZone:
         $ref: '#/components/parameters/priceZone'
@@ -139,14 +137,10 @@ operations:
       $ref: '#/channels/Tasks'
     messages:
       - $ref: '#/channels/Tasks/messages/onDispatch.message'
-    summary: Task Dispatch
+    summary: Task Dispatch (planned)
     description: |
-      Receive and process incoming control tasks and setpoints.
-      Implementation must:
-      - Validate task parameters
-      - Check asset availability
-      - Respect asset constraints
-      - Acknowledge receipt within 30 seconds
+      Planned. Nothing is published on this channel today, and no payload is
+      specified. Read tasks from `GET /v2/dispatch/tasks` on the REST API.
 components:
   schemas:
     taskStatus:
@@ -174,15 +168,29 @@ components:
     measurementType:
       type: string
       description: |
-        Describes the measurement types that are allowed when sending the data. Most of them are straightforward
-        - `afrrBaseline` is the sum of all setpoints except the aFRR setpoint. This is all the actions the battery is doing except aFRR. This can be in either direction. This will be used to compute the delivered aFRR energy using the aFRR Baseline.
-        - `mfrrBaseline` is the same quantity for mFRR: the sum of all setpoints except the mFRR setpoint. Publish both baselines when the asset is enrolled in both markets.
-        - `availablePowerUp` and `availablePowerDown` are the power the asset can still deliver in each regulation direction. The platform dispatches against the last published value.
-        - `availableEnergyUp` and `availableEnergyDown` are the energy still available in each direction.
+        Quantity the measurement carries. Each type has exactly one unit, and `payload.unit` must state it.
+
+        - `powerAc` is the active power the asset exchanges with the grid, in `kW`. Follows the generator sign convention, where export is positive and import is negative.
+        - `availablePowerUp` and `availablePowerDown` are the additional power the asset can still deliver in each regulation direction, measured from its current operating point, in `kW`. Never negative. The platform dispatches against the last published value. On a generating asset, `availablePowerUp` is `possiblePower` minus `powerAc`, and `availablePowerDown` is `powerAc`.
+        - `availableEnergyUp` and `availableEnergyDown` are the energy still available in each regulation direction, in `kWh`. Never negative.
+        - `stateOfCharge` is the battery's state of charge, in `%`. Ranges from `0` to `100` inclusive.
+        - `afrrBaseline` is the sum of all setpoints except the aFRR setpoint, in `kW`. Follows the generator sign convention. The platform derives delivered aFRR energy from it.
+        - `mfrrBaseline` is the sum of all setpoints except the mFRR setpoint, in `kW`. Follows the generator sign convention. Published alongside `afrrBaseline` when the asset is enrolled in both markets.
+        - `frequency` is grid frequency at the connection point, in `Hz`. Optional for every device type and every market.
+        - `possiblePower` is the power a generating asset could produce under present conditions if nothing limited it, in `kW`. A calculated value, not a measurement. Never negative.
+        - `activePowerLimit` is the production limit the wind park controller is currently applying, whatever its source, in `kW`. Never negative.
+        - `windSpeed` is the park-average wind speed at hub height, in `m/s`.
+        - `windDirection` is the park-average wind direction at hub height, in `deg`. Measured clockwise from true north, from `0` to `360`.
+        - `ambientTemperature` is the outdoor air temperature at the site, in `°C`.
+        - `airPressure` is the atmospheric pressure at the site, in `hPa`.
+        - `turbinesAvailable` is the number of turbines able to produce, in `count`.
+        - `turbinesOperating` is the number of turbines currently producing, in `count`.
+        - `irradiance` is the solar irradiance in the plane of the array, in `W/m²`.
+        - `moduleTemperature` is the PV module temperature, in `°C`.
         - `powerDc` is deprecated. It is diagnostic only and no longer part of the data requirements. The enum value remains so that existing publishers do not fail validation. Do not implement it in new integrations.
         - `powerSocManagement` is deprecated. The platform ignores the value. The enum value remains so that existing publishers do not fail validation. Do not implement it in new integrations.
 
-        Required data frequencies depend on the market the asset is prequalified for, and on the device type. See the Data Standards documentation.
+        Which types an asset publishes depends on its device type, and how often depends on the market it is prequalified for. See the Data Standards documentation.
 
       enum:
         - frequency
@@ -196,6 +204,16 @@ components:
         - availableEnergyDown
         - powerSocManagement
         - stateOfCharge
+        - possiblePower
+        - activePowerLimit
+        - windSpeed
+        - windDirection
+        - ambientTemperature
+        - airPressure
+        - turbinesAvailable
+        - turbinesOperating
+        - irradiance
+        - moduleTemperature
     taskType:
       type: string
       description: |
@@ -213,38 +231,22 @@ components:
         - dayahead
     units:
       type: string
+      description: |
+        Unit of a measurement value. Fixed by `measurementType`: power in `kW`, energy in
+        `kWh`, frequency in `Hz`, state of charge in `%`, wind speed in `m/s`, direction in
+        `deg`, temperature in `°C`, pressure in `hPa`, irradiance in `W/m²`, and turbine
+        counts in `count`.
       enum:
         - kW
         - kWh
         - Hz
         - '%'
-        - W
-    servicePayload:
-      type: object
-      properties:
-        priceZone:
-          type: string
-        serviceType:
-          type: string
-        serviceEnvironment:
-          type: string
-      required:
-        - priceZone
-        - serviceType
-        - serviceEnvironment
-    quantityPayload:
-      type: object
-      properties:
-        chargePower:
-          type: integer
-        dischargePower:
-          type: integer
-        unit:
-          $ref: '#/components/schemas/units'
-      required:
-        - chargePower
-        - dischargePower
-        - unit
+        - m/s
+        - deg
+        - °C
+        - hPa
+        - W/m²
+        - count
     taskStatusPayload:
       type: object
       properties:
@@ -256,7 +258,9 @@ components:
           type: integer
         taskId:
           type: string
-          format: uuid
+          description: |
+            Identifier of the task the event reports on. An integer task identifier
+            serialised as a string, for example `"341"`.
         taskStatus:
           $ref: '#/components/schemas/taskStatus'
     taskEventPayload:
@@ -314,9 +318,11 @@ components:
           type: number
           format: float
           description: |
-            Power setpoint the asset must move to. Follows the generator sign
-            convention, where export is positive and import is negative. A value of
-            `0` deactivates the asset. Serialised from a 32-bit float, so about seven
+            Power setpoint the asset must move to, in kW. Follows the generator sign
+            convention, where export is positive and import is negative. The asset holds
+            the setpoint until the next activation. A value of `0` leaves a battery idle
+            rather than returning it to its own control logic, and curtails a PV or wind
+            asset to zero production. Serialised from a 32-bit float, so about seven
             significant digits are meaningful.
         unit:
           type: string
@@ -348,8 +354,9 @@ components:
         task:
           type: string
           description: |
-            Identifier of the task this activation delivers. Matches the `taskId` of a
-            task previously dispatched on the tasks channel.
+            Identifier of the task this activation delivers. An integer task identifier
+            serialised as a string, for example `"341"`. Matches the `taskId` that
+            `GET /v2/dispatch/tasks` returns for the same task.
         setpoint:
           $ref: '#/components/schemas/activationSetpoint'
       required:
@@ -370,9 +377,9 @@ components:
           type: number
           format: float
           description: |
-            Alternates between `0` and `1` on consecutive heartbeats, starting at `0`.
-            The value carries no information beyond separating a fresh heartbeat from a
-            repeated payload.
+            Alternates between `0.0` and `1.0` on consecutive heartbeats, starting at
+            `0.0`. The value carries no information beyond separating a fresh heartbeat
+            from a repeated payload.
       required:
         - eventId
         - value
@@ -380,24 +387,23 @@ components:
       type: object
       properties:
         assetTimestamp:
-          anyOf:
-            - type: integer
-            - type: 'null'
+          type: integer
+          description: |
+            Time at which the asset sampled the value. Expressed as an integer number of
+            milliseconds since the Unix epoch. Never `null`.
         serverTimestamp:
           type: integer
-        value:
-          type:
-            - number
-            - string
-            - boolean
           description: |
-            Actual Measurement Value depends on measurement type:
-              - number for power & frequency
-              - string for state indicators
-              - boolean for binary states
+            Time at which the integrator's platform received the value or composed the
+            message. Expressed as an integer number of milliseconds since the Unix epoch.
+        value:
+          type: number
+          description: |
+            Sampled value, in the unit `measurementType` fixes. Always a JSON number.
         unit:
           $ref: '#/components/schemas/units'
       required:
+        - assetTimestamp
         - serverTimestamp
         - value
         - unit
@@ -420,31 +426,6 @@ components:
         - assetId
         - eventId
         - measurementType
-    taskMessagePayload:
-      type: object
-      properties:
-        sessionId:
-          type: string
-          format: uuid
-        taskId:
-          type: string
-          format: uuid
-        startTime:
-          type: integer
-          description: |
-            Unix timestamp in [ms] since epoch and must be 
-            synchronised with a reliable time source.
-            Example: 1698422400000 (represents 2023-10-27T12:00:00Z)
-        endTime:
-          type: integer
-          description: |
-            Unix timestamp in [ms] since epoch and must be 
-            synchronised with a reliable time source.
-            Example: 1698422400000 (represents 2023-10-27T12:00:00Z)
-        service:
-          $ref: '#/components/schemas/servicePayload'
-        quantity:
-          $ref: '#/components/schemas/quantityPayload'
   messages:
     activationMessage:
       name: Activation Message
@@ -460,7 +441,7 @@ components:
             messageId: 01M1GST35A5N67FK9NNRF1JRJZ
             status: ACTIVE
             timestamp: '2026-09-02T10:14:37.482913551Z'
-            task: a0766747-39b5-4258-9408-fcaef40690a1
+            task: '341'
             setpoint:
               value: 184.26373
               unit: kW
@@ -470,19 +451,19 @@ components:
             messageId: 01M1GST35A3BWM0NNWAHTP34QP
             status: ACTIVE
             timestamp: '2026-09-02T10:14:41.907442183Z'
-            task: a0766747-39b5-4258-9408-fcaef40690a1
+            task: '341'
             setpoint:
               value: -96.4812
               unit: kW
-        - name: deactivation
-          summary: Zero setpoint releasing the asset
+        - name: zeroSetpoint
+          summary: Zero setpoint, held until the next activation
           payload:
             messageId: 01M1GST35A7D7YSZPJ8W16015M
             status: ACTIVE
             timestamp: '2026-09-02T10:15:02.118764025Z'
-            task: a0766747-39b5-4258-9408-fcaef40690a1
+            task: '341'
             setpoint:
-              value: 0
+              value: 0.0
               unit: kW
     heartbeatMessage:
       name: Heartbeat Message
@@ -496,12 +477,12 @@ components:
           summary: A single heartbeat
           payload:
             eventId: 01M1GST35ATGXHDA0GTTASWP5B
-            value: 0
+            value: 0.0
         - name: nextHeartbeat
           summary: The following heartbeat, one second later
           payload:
             eventId: 01M1GST35ATP0A4SXDJ91M6EXD
-            value: 1
+            value: 1.0
     onTaskEventMessage:
       name: On Task Event Message
       title: Task Event Message
@@ -535,13 +516,34 @@ components:
               serverTimestamp: 1788344077549
               value: 183.91274
               unit: kW
+        - name: possiblePower
+          summary: Possible power from a wind park
+          payload:
+            assetId: 3f1c9a52-7d0e-4b8f-a6c4-2e95d1b07a3e
+            eventId: 01M1GST35AQ4XW7ZB0R2KTD9VN
+            measurementType: possiblePower
+            payload:
+              assetTimestamp: 1788344078000
+              serverTimestamp: 1788344078061
+              value: 41250.0
+              unit: kW
+        - name: windSpeed
+          summary: Park-average wind speed at hub height
+          payload:
+            assetId: 3f1c9a52-7d0e-4b8f-a6c4-2e95d1b07a3e
+            eventId: 01M1GST35AR8HJ2N6YCWQ5EBTF
+            measurementType: windSpeed
+            payload:
+              assetTimestamp: 1788344078000
+              serverTimestamp: 1788344078064
+              value: 11.4
+              unit: m/s
     taskMessage:
       name: taskMessage
-      title: Task Assignment Message
-      description: Message containing task assignments for assets
+      title: Task Assignment Message (planned)
+      description: |
+        Planned. Not published today, and no payload is specified.
       contentType: application/json
-      payload:
-        $ref: '#/components/schemas/taskMessagePayload'
   parameters:
     priceZone:
       description: |
