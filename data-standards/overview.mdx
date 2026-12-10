@@ -81,7 +81,7 @@ Some requirements on these pages are new or tighter than what your integration w
 - Available power up and down are now required for every device type on the Delegated Operators API, not for batteries alone.
 - Available energy up and down are now required for batteries.
 - State of charge tightens from a 5 s to a 1 s bound.
-- Grid frequency is mandatory, not optional, for the frequency-responsive markets.
+- PV and wind publish possible power, and wind also publishes its active power limit.
 - Resources moving from the v1 EV charger and heat pump APIs take on the v2 metric set. Heat pumps publish `measuredPower` for the first time, EV active power changes sign, and heat pump `availablePowerDown` is recomputed. See [Migrating to v2](/distributed-resources/migration).
 
 Existing integrations remain compliant until their next market prequalification. New integrations meet these requirements from day one.

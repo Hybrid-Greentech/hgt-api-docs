@@ -21,6 +21,31 @@ Entries are tagged by system.
 | `feature` | New capability added |
 | `fix` | Correction to existing behaviour |
 
+<Update label="December 10, 2026" tags={["delegated-operators", "fix", "feature"]}>
+  ## Delegated Operators v3.3.0: payloads match the wire, and PV and wind metric sets
+
+  ### Corrected to match the wire
+
+  These corrections bring the documentation in line with what the platform already sends and accepts. Integrations built against the live system need no change.
+
+  - **`task` on an activation is the integer task ID, sent as a string**, for example `"341"`. It matches the `taskId` from `GET /v2/dispatch/tasks`. The docs previously showed a UUID. Task events carry the same ID in `taskId`.
+  - **A setpoint is held until the next activation.** A setpoint of `0` leaves a battery idle rather than returning it to its own control logic, and curtails a PV or wind asset to zero production. The docs previously described `0` as releasing the asset.
+  - **The MQTT tasks channel is planned.** The platform does not publish on `{priceZone}/{customerName}/tasks/{assetId}`, and no message schema is specified. Tasks come from `GET /v2/dispatch/tasks`. The 30-second task acknowledgement no longer applies.
+  - **Heartbeat `value` is `0.0` or `1.0`.**
+  - **`assetTimestamp` is mandatory and never `null`.**
+  - **Measurement `value` is always a JSON number**, never a string or a boolean.
+  - **Each `measurementType` has exactly one unit.** The `W` unit is removed; power is always `kW`.
+  - **Grid frequency is optional** for every device type and every market. You compute the asset's frequency response yourself.
+
+  ### Added
+
+  - **Device types are keyed on the asset specification's `kind`:** `bess`, `pv`, and `wind`. Hydro is planned, with no metric set specified yet. See [Metrics](/data-standards/metrics#device-types).
+  - **`possiblePower`**, required for PV and wind: what the asset could produce under present conditions if nothing limited it. A generator's `availablePowerUp` is `possiblePower` minus `powerAc`.
+  - **`activePowerLimit`**, required for wind: the production limit the park controller currently applies, whatever set it.
+  - **Optional forecasting and performance metrics:** `windSpeed`, `windDirection`, `airPressure`, `turbinesAvailable`, and `turbinesOperating` for wind; `irradiance` and `moduleTemperature` for PV; `ambientTemperature` for both.
+  - **New units:** `m/s`, `deg`, `°C`, `hPa`, `W/m²`, and `count`.
+</Update>
+
 <Update label="September 24, 2026" tags={["distributed-resources", "delegated-operators", "fix"]}>
   ## Delivery lag, integration test, and stale acknowledgements corrected
 

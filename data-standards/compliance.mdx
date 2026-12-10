@@ -62,7 +62,7 @@ Every measurement message carries a sampling timestamp and `serverTimestamp`. Th
 
 | Field | API | Description |
 |-------|-----|-------------|
-| `assetTimestamp` | Delegated Operators | Time at which the asset sampled the value. Expressed as an integer number of milliseconds since the Unix epoch. `null` when the equipment has no clock the integrator trusts. |
+| `assetTimestamp` | Delegated Operators | Time at which the asset sampled the value. Expressed as an integer number of milliseconds since the Unix epoch. Never `null`. |
 | `resourceTimestamp` | Distributed Energy Resources | Time at which the resource sampled the value. Expressed as an integer number of milliseconds since the Unix epoch. `null` when the equipment has no clock the integrator trusts. |
 | `serverTimestamp` | Both | Time at which the integrator's platform received the message or composed it for publication. Expressed as an integer number of milliseconds since the Unix epoch. Set by the integrator's clock, not the platform's. |
 
@@ -71,7 +71,7 @@ The platform assesses each message against its own receipt timestamp, using the 
 - **Delivery lag** is the platform's receipt timestamp minus the sampling timestamp.
 - **Data frequency** is the gap between consecutive sampling timestamps for the same metric.
 
-When the sampling timestamp is `null`, `serverTimestamp` takes its place in both. Delivery lag then covers only the hops after your platform, and the site-to-platform hop goes unmeasured. Supply the sampling timestamp whenever the equipment has a clock you trust.
+When `resourceTimestamp` is `null`, `serverTimestamp` takes its place in both. Delivery lag then covers only the hops after your platform, and the site-to-platform hop goes unmeasured. Supply the sampling timestamp whenever the equipment has a clock you trust. `assetTimestamp` is never `null`, so this substitution does not occur on the Delegated Operators API.
 
 ## Clocks
 

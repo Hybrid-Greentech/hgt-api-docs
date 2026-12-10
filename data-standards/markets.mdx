@@ -49,7 +49,7 @@ What remains is the asset's or resource's own budget for deciding and actuating.
 
 ### Delivery lag
 
-Delivery lag is the time from the sampling timestamp to the platform's own receipt timestamp. The sampling timestamp is `assetTimestamp` on an asset and `resourceTimestamp` on a resource, with `serverTimestamp` in its place when it is `null` — see [Timestamps](/data-standards/compliance#timestamps). The bound is the same whether the site connects to the broker directly or through your own cloud. It includes clock offset, so your time source must meet the accuracy in [Clocks](/data-standards/compliance#clocks).
+Delivery lag is the time from the sampling timestamp to the platform's own receipt timestamp. The sampling timestamp is `assetTimestamp` on an asset and `resourceTimestamp` on a resource, with `serverTimestamp` in place of `resourceTimestamp` when it is `null` — see [Timestamps](/data-standards/compliance#timestamps). The bound is the same whether the site connects to the broker directly or through your own cloud. It includes clock offset, so your time source must meet the accuracy in [Clocks](/data-standards/compliance#clocks).
 
 Slower markets carry a looser bound because their telemetry passes through more hops. On an EV charger, delivery lag includes the charge point's own OCPP reporting delay, which neither you nor the platform controls.
 

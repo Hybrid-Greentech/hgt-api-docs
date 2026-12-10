@@ -5,12 +5,12 @@ description: Get a delegated operator connected to the HGT platform in under 30 
 
 ## Overview
 
-Delegated control lets a third-party system operate grid-connected assets (batteries, solar installations, and other DERs) on behalf of the HGT platform. The integration has two independent layers:
+Delegated control lets a third-party system operate grid-connected assets (batteries, PV plants, wind parks, and other DERs) on behalf of the HGT platform. The integration has two independent layers:
 
 | Layer | Protocol | Purpose |
 |-------|----------|---------|
 | **REST API** | HTTPS (JSON) | Authentication, asset/site discovery, schedule polling |
-| **Real-time API** | MQTTS | Task dispatch, activations, telemetry, status reporting |
+| **Real-time API** | MQTTS | Activations, telemetry, status reporting |
 
 This guide gets you from zero to operational. For complete message schemas, endpoint parameters, and the full topic reference, see the [Operational Flow](./operational-flow) page.
 
@@ -91,7 +91,7 @@ The query window uses a half-open interval (`from <= fromTime < to`) and is capp
 
 ## Step 3 — Connect edge devices via MQTT
 
-MQTT credentials are per-customer and are generated during the initial asset registration. Connect each edge device to the broker and subscribe to its task and activation topics.
+MQTT credentials are per-customer and are generated during the initial asset registration. Connect each edge device to the broker and subscribe to its activation and heartbeat topics.
 
 | Environment | Host                     | Port   | Transport                   |
 | ----------- | ------------------------ | ------ | --------------------------- |
@@ -110,41 +110,19 @@ Every topic follows this structure:
 Subscribe to these channels per asset immediately after connecting:
 
 ```
-{priceZone}/{customerName}/tasks/{assetId}
 {priceZone}/{customerName}/activation/{assetId}
 {priceZone}/{customerName}/heartbeat/{assetId}
 ```
 
 ---
 
-## Step 4 — Handle tasks
+## Step 4 — Read tasks
 
-The platform publishes task assignments to the `tasks` channel. A task tells the asset what market service to deliver, in what direction, at what magnitude, and for how long.
+Read each asset's tasks from `GET /v2/dispatch/tasks`. A task tells the asset what market service to deliver, in what direction, at what magnitude, and for how long. Step 8 covers keeping the schedule current.
 
-```json title="Task message"
-{
-  "sessionId": "uuid",
-  "taskId": "uuid",
-  "startTime": 1698422400000,
-  "endTime": 1698426000000,
-  "service": {
-    "priceZone": "DK1",
-    "serviceType": "afrr",
-    "serviceEnvironment": "production"
-  },
-  "quantity": {
-    "chargePower": 2000,
-    "dischargePower": 2000,
-    "unit": "kW"
-  }
-}
-```
-
-On receipt:
-
-1. Validate the parameters against asset constraints
-2. Acknowledge receipt within **30 seconds** by publishing a `STARTED` task event
-3. Begin delivering the service at `startTime`
+<Note>
+  Task dispatch over MQTT, on `{priceZone}/{customerName}/tasks/{assetId}`, is planned. The platform does not publish on that channel today, and no message schema is specified.
+</Note>
 
 ---
 
@@ -168,7 +146,7 @@ Continuously publish measurements from each online asset. The required rate depe
 }
 ```
 
-Publish every applicable measurement type. Active power, available power up and down, and grid frequency flow at the data frequency of the market the asset is prequalified for; available energy up and down and state of charge flow at 1 s. Grid frequency is mandatory for the frequency-responsive markets. See [Metrics](/data-standards/metrics) for the full set and [Market requirements](/data-standards/markets) for the bounds.
+Publish every measurement type that applies to the asset's device type. Every asset publishes active power and available power up and down. A battery adds available energy up and down and state of charge; PV and wind add possible power, and wind adds its active power limit. Grid frequency is optional. Power metrics flow at the data frequency of the market the asset is prequalified for; available energy and state of charge flow at 1 s. `assetTimestamp` is mandatory and never `null`. See [Metrics](/data-standards/metrics) for the full set and [Market requirements](/data-standards/markets) for the bounds.
 
 ***
 
@@ -205,7 +183,7 @@ Activations are delivered at QoS 1, so a reconnection can deliver a setpoint tha
   "messageId": "01M1GST35A5N67FK9NNRF1JRJZ",
   "status": "ACTIVE",
   "timestamp": "2026-09-02T10:14:37.482913551Z",
-  "task": "a0766747-39b5-4258-9408-fcaef40690a1",
+  "task": "341",
   "setpoint": {
     "value": 184.26373,
     "unit": "kW"
@@ -213,9 +191,9 @@ Activations are delivered at QoS 1, so a reconnection can deliver a setpoint tha
 }
 ```
 
-The `task` field ties the activation to its parent task. Activations may arrive at any point inside `[startTime, endTime]` from the task.
+The `task` field is the integer ID of the parent task, sent as a string. It matches the `taskId` from `GET /v2/dispatch/tasks`. Activations may arrive at any point inside `[startTime, endTime]` from the task.
 
-`setpoint.value` is signed and follows the generator convention: export is positive, import is negative. A setpoint of `0` deactivates the asset — there is no separate stop message. `status` is always `ACTIVE`; don't branch on it.
+`setpoint.value` is signed and follows the generator convention: export is positive, import is negative. The asset holds each setpoint until the next activation; there is no separate stop message. A setpoint of `0` leaves a battery idle, not back under its own control logic, and curtails a PV or wind asset to zero production. `status` is always `ACTIVE`; don't branch on it.
 
 ---
 
@@ -232,7 +210,7 @@ Publish task events to report progress.
   "payload": {
     "assetTimestamp": 1698422400000,
     "serverTimestamp": 1698422400100,
-    "taskId": "uuid",
+    "taskId": "341",
     "taskStatus": "COMPLETED"
   }
 }

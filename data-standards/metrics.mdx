@@ -20,15 +20,31 @@ The measurements channel is addressed per asset or per resource:
 
 ---
 
+## Device types
+
+An asset's device type is the `kind` of its specification on `GET /v2/assets`. The obligation is additive: every device type publishes the core metrics, and each type adds its own.
+
+| Device type | `kind` | Publishes | May also publish |
+|-------------|--------|-----------|------------------|
+| Every device type | — | Active power, available power up, available power down | Grid frequency |
+| Battery | `bess` | The core three, plus state of charge, available energy up, and available energy down | — |
+| PV | `pv` | The core three, plus possible power | Irradiance, module temperature, ambient temperature |
+| Wind | `wind` | The core three, plus possible power and active power limit | Wind speed, wind direction, ambient temperature, air pressure, turbines available, turbines operating |
+| Hydro | — | Planned. No metric set is specified yet. | — |
+
+The sections below give each metric's type, unit, and bound.
+
+---
+
 ## Every device type
 
 | Metric | `measurementType` | Type | Unit | Bound |
 |--------|-------------------|------|------|-------|
-| Active power | `powerAc` | Float | kW | Market data frequency |
-| Available power up | `availablePowerUp` | Float | kW | Market data frequency |
-| Available power down | `availablePowerDown` | Float | kW | Market data frequency |
+| Active power | `powerAc` | Float, signed | kW | Market data frequency |
+| Available power up | `availablePowerUp` | Float, unsigned | kW | Market data frequency |
+| Available power down | `availablePowerDown` | Float, unsigned | kW | Market data frequency |
 
-Every device type publishes active power and both available power values. Everything else is conditional on the device, the market, or both.
+Every device type publishes active power and both available power values.
 
 **Up** is upward regulation: the asset injects more power to the grid, by discharging or by reducing consumption. **Down** is downward regulation: the asset absorbs more power from the grid, by charging or by increasing consumption.
 
@@ -44,17 +60,61 @@ Available power tracks measured power, so it carries the market's data frequency
 
 | Metric | `measurementType` | Type | Unit | Bound |
 |--------|-------------------|------|------|-------|
-| Available energy up | `availableEnergyUp` | Float | kWh | 1 s |
-| Available energy down | `availableEnergyDown` | Float | kWh | 1 s |
+| Available energy up | `availableEnergyUp` | Float, unsigned | kWh | 1 s |
+| Available energy down | `availableEnergyDown` | Float, unsigned | kWh | 1 s |
 | State of charge | `stateOfCharge` | Float, 0–100 inclusive | % | 1 s |
-
-A battery publishes these in addition to the metrics in [Every device type](#every-device-type).
 
 Available energy and state of charge are market-independent. They describe a slow-moving physical condition, so their bounds hold whether the battery serves FFR or wholesale.
 
 A battery at 94% state of charge has close to full available power up and very little available power down.
 
-Solar plants publish the metrics in [Every device type](#every-device-type) only.
+---
+
+## Generators
+
+PV and wind publish possible power on top of the core metrics.
+
+| Metric | `measurementType` | Type | Unit | Bound |
+|--------|-------------------|------|------|-------|
+| Possible power | `possiblePower` | Float, unsigned | kW | Market data frequency |
+
+Possible power is what the asset could produce under present conditions if nothing limited it. It is a calculated value, not a measurement. Publish the value your inverter or park controller computes.
+
+A generator's headroom follows from it:
+
+```typescript
+availablePowerUp = possiblePower - powerAc
+availablePowerDown = powerAc
+```
+
+An uncurtailed generator has no upward headroom, because it already produces everything it can. A setpoint of `0` curtails it to zero production, which is why its downward headroom is all of its present output.
+
+### Wind
+
+| Metric | `measurementType` | Type | Unit | Bound |
+|--------|-------------------|------|------|-------|
+| Active power limit | `activePowerLimit` | Float, unsigned | kW | Market data frequency, and on every change |
+
+Active power limit is the production limit the park controller applies right now, whatever set it: the platform, the TSO, the DSO, or the park's own protection. It separates the limit the platform commanded from the limit that actually binds. Publish it immediately whenever it changes, without waiting for the next interval.
+
+### Forecasting and performance metrics
+
+These metrics are optional. They improve production forecasting and explain shortfalls in possible power. Each one describes conditions at park or plant level, not per turbine or per inverter.
+
+| Metric | `measurementType` | Type | Unit | Bound | Device type |
+|--------|-------------------|------|------|-------|-------------|
+| Wind speed | `windSpeed` | Float, unsigned | m/s | 1 min | `wind` |
+| Wind direction | `windDirection` | Float, 0–360 inclusive | deg | 1 min | `wind` |
+| Air pressure | `airPressure` | Float, unsigned | hPa | 1 min | `wind` |
+| Turbines available | `turbinesAvailable` | Integer, unsigned | count | 1 min | `wind` |
+| Turbines operating | `turbinesOperating` | Integer, unsigned | count | 1 min | `wind` |
+| Irradiance | `irradiance` | Float, unsigned | W/m² | 1 min | `pv` |
+| Module temperature | `moduleTemperature` | Float, signed | °C | 1 min | `pv` |
+| Ambient temperature | `ambientTemperature` | Float, signed | °C | 1 min | `pv`, `wind` |
+
+Wind speed and direction are park averages at hub height. Direction is measured clockwise from true north. Irradiance is measured in the plane of the array.
+
+Once you publish an optional metric, its bound applies.
 
 ---
 
@@ -64,7 +124,7 @@ Solar plants publish the metrics in [Every device type](#every-device-type) only
 |--------|-------------------|------|------|-------|
 | Grid frequency | `frequency` | Float | Hz | Market data frequency |
 
-Grid frequency is **mandatory** for the frequency-responsive markets — `ffr`, `fcr-d`, `fcr-n`, and `fcr` — and optional elsewhere. Publish it in other markets when the site measures it.
+Grid frequency is optional for every device type and every market. You compute the asset's frequency response yourself, so the platform never needs your frequency measurement to dispatch. Publish it when the site measures it.
 
 Publish frequency on each asset's own topic. A site with several assets publishes the same value on every asset's topic, and this duplication is intentional: the platform pairs an asset's power response against the frequency the same controller measured on the same clock.
 
@@ -102,7 +162,7 @@ The baseline is piecewise-constant, so holding the last value between samples is
 
 | Device type | Baseline is | Status |
 |-------------|-------------|--------|
-| Battery, solar | The sum of commanded setpoints | Exact, and auditable against the activations the platform issued |
+| Battery, PV, wind | The sum of commanded setpoints | Exact, and auditable against the activations the platform issued |
 | EV charger, heat pump | What the device would have drawn without dispatch | An estimate |
 
 Document your estimation method during onboarding. The platform cannot audit an estimate the way it audits a commanded baseline.
